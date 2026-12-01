@@ -1,0 +1,30 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signed() { return request.auth != null; }
+    function validStatus(s) { return s in ['PENDIENTE','REVISION','RESUELTO']; }
+    function votePath(id) { return /databases/$(database)/documents/incidents/$(id)/votes/$(request.auth.uid); }
+    match /incidents/{id} {
+      allow read: if signed();
+      allow create: if signed() && request.resource.data.keys().hasOnly(['id','authorId','title','description','category','latitude','longitude','status','photo','votes','createdAt'])
+        && request.resource.data.id == id && request.resource.data.authorId == request.auth.uid
+        && request.resource.data.title is string && request.resource.data.title.size() >= 3 && request.resource.data.title.size() <= 100
+        && request.resource.data.description is string && request.resource.data.description.size() >= 5 && request.resource.data.description.size() <= 1000
+        && request.resource.data.category in ['BACHE','AGUA','BASURA','LUZ','OTRO']
+        && request.resource.data.latitude is number && request.resource.data.latitude >= -90 && request.resource.data.latitude <= 90
+        && request.resource.data.longitude is number && request.resource.data.longitude >= -180 && request.resource.data.longitude <= 180
+        && request.resource.data.status == 'PENDIENTE' && request.resource.data.votes == 0
+        && request.resource.data.photo is string && request.resource.data.photo.size() > 0 && request.resource.data.createdAt is int;
+      allow update: if signed() && (
+        (resource.data.authorId == request.auth.uid && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status']) && validStatus(request.resource.data.status))
+        || (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['votes']) && request.resource.data.votes == resource.data.votes + 1 && !exists(votePath(id)) && existsAfter(votePath(id))));
+      allow delete: if false;
+      match /votes/{uid} {
+        allow read: if signed() && request.auth.uid == uid;
+        allow create: if signed() && request.auth.uid == uid && request.resource.data.keys().hasOnly(['uid']) && request.resource.data.uid == uid
+          && getAfter(/databases/$(database)/documents/incidents/$(id)).data.votes == get(/databases/$(database)/documents/incidents/$(id)).data.votes + 1;
+        allow update, delete: if false;
+      }
+    }
+  }
+}
