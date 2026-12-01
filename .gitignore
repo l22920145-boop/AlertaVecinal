@@ -1,0 +1,13 @@
+/.gradle
+/.idea
+/local.properties
+**/build/
+/app/google-services.json
+/firebase-export/
+*.jks
+*.keystore
+
+# Archivos temporales de Firebase
+*-debug.log
+*-debug.log.*
+.firebase/
