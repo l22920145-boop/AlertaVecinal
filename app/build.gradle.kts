@@ -1,20 +1,30 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
     id("com.google.devtools.ksp")
 }
-if (file("google-services.json").exists()) apply(plugin = "com.google.gms.google-services")
+val localConfig = Properties().apply {
+    val source = rootProject.file("local.properties")
+    if (source.exists()) source.inputStream().use { load(it) }
+}
+fun configString(name: String): String {
+    val value = localConfig.getProperty(name, "").trim()
+    return "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+}
 android {
     namespace = "com.alertavecinal.app"
     compileSdk = 35
     defaultConfig {
-        applicationId = "com.alertavecinal.app"
+        applicationId = "com.alertavecinal.app.supabase"
         minSdk = 26
         targetSdk = 34
         versionCode = 1
         versionName = "1.0"
-        buildConfigField("boolean", "USE_EMULATORS", providers.gradleProperty("useEmulators").orElse("true").get())
+        buildConfigField("String", "SUPABASE_URL", configString("SUPABASE_URL"))
+        buildConfigField("String", "SUPABASE_KEY", configString("SUPABASE_KEY"))
     }
     buildFeatures { compose = true; buildConfig = true }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
@@ -36,10 +46,6 @@ dependencies {
     implementation("androidx.work:work-runtime-ktx:2.10.0")
     implementation("io.insert-koin:koin-android:3.5.6")
     implementation("io.insert-koin:koin-androidx-compose:3.5.6")
-    implementation(platform("com.google.firebase:firebase-bom:33.7.0"))
-    implementation("com.google.firebase:firebase-auth")
-    implementation("com.google.firebase:firebase-firestore")
-    implementation("com.google.firebase:firebase-storage")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.9.0")
     implementation("com.google.android.gms:play-services-location:21.3.0")
     implementation("org.osmdroid:osmdroid-android:6.1.20")

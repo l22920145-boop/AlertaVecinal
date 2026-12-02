@@ -11,3 +11,6 @@
 *-debug.log
 *-debug.log.*
 .firebase/
+
+# Archivos de entrega locales
+/AlertaVecinal_*.zip
