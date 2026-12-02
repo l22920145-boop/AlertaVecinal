@@ -28,7 +28,10 @@ import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.alertavecinal.app.domain.*
-import com.alertavecinal.app.BuildConfig
+import com.alertavecinal.app.data.HybridIncidentRepository
+import org.koin.core.component.KoinComponent
+import org.koin.core.component.inject
+import kotlinx.coroutines.CancellationException
 import com.alertavecinal.app.data.compressPhoto
 import org.koin.androidx.compose.koinViewModel
 import org.osmdroid.views.MapView
@@ -71,7 +74,7 @@ import java.io.File
         OutlinedTextField(pass,{pass=it},label={Text("Contraseña (mínimo 6 caracteres)")},visualTransformation=PasswordVisualTransformation(),singleLine=true,modifier=Modifier.fillMaxWidth())
         Button(onClick={vm.login(email,pass,register)},enabled=email.contains("@")&&pass.length>=6,modifier=Modifier.fillMaxWidth()){Text(if(register) "Registrarme" else "Iniciar sesión")}
         TextButton(onClick={register=!register}){Text(if(register) "Ya tengo cuenta" else "Crear una cuenta")}
-        if(BuildConfig.USE_EMULATORS) Text("Entorno de pruebas · Firebase Emulator Suite",style=MaterialTheme.typography.labelMedium)
+        Text("Conexión en la nube · Supabase",style=MaterialTheme.typography.labelMedium)
     }
 }
 @OptIn(ExperimentalMaterial3Api::class)
@@ -99,7 +102,7 @@ import java.io.File
     var radius by remember(prefs){mutableStateOf(prefs.radiusKm.toFloat())};var cats by remember(prefs){mutableStateOf(prefs.categories)};var dark by remember(prefs){mutableStateOf(prefs.dark)}
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())){Text("Ajustes",style=MaterialTheme.typography.headlineSmall);Spacer(Modifier.height(16.dp));Text("Radio de búsqueda: ${radius.toInt()} km");Slider(radius,{radius=it},valueRange=1f..50f,steps=48);Text("Categorías visibles");Category.entries.forEach{c->Row(verticalAlignment=Alignment.CenterVertically){Checkbox(c in cats,{checked->cats=if(checked)cats+c else cats-c});Text(c.label)}};Row(verticalAlignment=Alignment.CenterVertically){Text("Tema oscuro",Modifier.weight(1f));Switch(dark,{dark=it})};Button(onClick={vm.save(UserPreferences(radius.toInt(),cats,dark))},modifier=Modifier.fillMaxWidth()){Text("Guardar preferencias")}}
 }
-@Composable fun Detail(item:IncidentReport,uid:String,vm:MainViewModel){Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)){Text(item.title,style=MaterialTheme.typography.headlineSmall);Text("${item.category.label} · ${item.status.label}");AsyncImage(model=if(item.pending)File(item.photo)else item.photo,contentDescription="Evidencia",modifier=Modifier.fillMaxWidth().height(220.dp));Text(item.description);Text("Coordenadas: ${item.coordinates.latitude}, ${item.coordinates.longitude}");Text("${item.votes} confirmaciones");Button(onClick={vm.vote(item.id)},enabled=!item.pending){Text("Confirmar incidencia")};if(uid==item.authorId&&!item.pending){Text("Actualizar seguimiento");Status.entries.forEach{s->OutlinedButton(onClick={vm.status(item.id,s)},enabled=s!=item.status){Text(s.label)}}};if(item.pending)Text("Pendiente de sincronización")}}
+@Composable fun Detail(item:IncidentReport,uid:String,vm:MainViewModel){Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)){Text(item.title,style=MaterialTheme.typography.headlineSmall);Text("${item.category.label} · ${item.status.label}");PrivateEvidence(item,uid);Text(item.description);Text("Coordenadas: ${item.coordinates.latitude}, ${item.coordinates.longitude}");Text("${item.votes} confirmaciones");Button(onClick={vm.vote(item.id)},enabled=!item.pending){Text("Confirmar incidencia")};if(uid==item.authorId&&!item.pending){Text("Actualizar seguimiento");Status.entries.forEach{s->OutlinedButton(onClick={vm.status(item.id,s)},enabled=s!=item.status){Text(s.label)}}};if(item.pending)Text("Pendiente de sincronización")}}
 @Composable fun IncidentMap(items:List<IncidentReport>,center:Coordinates,modifier:Modifier,onSelect:(String)->Unit){
     val ctx=LocalContext.current;val map=remember{MapView(ctx).apply{setTileSource(TileSourceFactory.MAPNIK);setMultiTouchControls(true);controller.setZoom(14.0)}}
     val lifecycle=androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
@@ -107,4 +110,23 @@ import java.io.File
     LaunchedEffect(center){map.controller.setCenter(GeoPoint(center.latitude,center.longitude))}
     AndroidView(factory={map},modifier=modifier,update={view->view.overlays.clear();items.forEach{item->val marker=Marker(view);marker.position=GeoPoint(item.coordinates.latitude,item.coordinates.longitude);marker.title=item.title;marker.snippet="${item.category.label} · ${item.status.label}";val fill=when(item.category){Category.BACHE->0xFFB45309;Category.AGUA->0xFF1565C0;Category.BASURA->0xFF6D4C41;Category.LUZ->0xFF7B1FA2;Category.OTRO->0xFF455A64};marker.icon=GradientDrawable().apply{shape=GradientDrawable.OVAL;setColor(fill.toInt());setStroke(6,when(item.status){Status.PENDIENTE->0xFFFFC107;Status.REVISION->0xFFFFFFFF;Status.RESUELTO->0xFF00E676}.toInt());setSize(32,32)};marker.setAnchor(Marker.ANCHOR_CENTER,Marker.ANCHOR_CENTER);marker.setOnMarkerClickListener{_,_->onSelect(item.id);true};view.overlays.add(marker)};view.invalidate()})
     Text("© OpenStreetMap contributors · color: categoría, borde: estado",style=MaterialTheme.typography.labelSmall)
+}
+
+// El bucket es privado: se descarga con el JWT del usuario y no se publican URLs.
+private class EvidenceAccess : KoinComponent {
+    val repo: HybridIncidentRepository by inject()
+}
+@Composable private fun PrivateEvidence(item: IncidentReport, uid: String) {
+    val repo = remember { EvidenceAccess().repo }
+    var attempt by remember(item.id,uid) { mutableStateOf(0) }
+    val file by produceState<File?>(null, item.photo, item.pending, uid, attempt) {
+        value = null
+        value = try {
+            if (item.pending) File(item.photo).takeIf { it.isFile }
+            else repo.photoFile(item.photo,uid)
+        } catch (e: CancellationException) { throw e }
+        catch (_: Exception) { null }
+    }
+    if (file != null) AsyncImage(model=file,contentDescription="Evidencia",modifier=Modifier.fillMaxWidth().height(220.dp))
+    else TextButton(onClick={attempt++}) { Text("Cargar fotografía / Reintentar") }
 }
